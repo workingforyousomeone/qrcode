@@ -46,7 +46,7 @@ const API = 'https://script.google.com/macros/s/AKfycbzxemR4Aqwhc4qBrTScYUILfVdv
 const token = new URLSearchParams(location.search).get('t');
 const $ = id => document.getElementById(id);
 let mobile = '', ticket = '', stream = null, modelsReady = null, loc = null, watchId = null;
-const VENUE = { lat: 18.288288, lng: 83.876260, r: 1500 };   // must match Code.gs (server enforces it)
+const VENUE = { lat: 18.288288, lng: 83.876260, r: 100 };   // must match Code.gs (server enforces it)
 function hav(a, b, c, d) {
   const R = 6371000, rad = x => x * Math.PI / 180;
   const q = Math.sin(rad(c - a) / 2) ** 2 + Math.cos(rad(a)) * Math.cos(rad(c)) * Math.sin(rad(d - b) / 2) ** 2;
