@@ -79,25 +79,12 @@ async function loadModels() {
 }
 
 function getLocation() {
-  return new Promise((res, rej) => {
-    let best = null, done = false, id, tm;
-    const fin = () => {
-      if (done) return; done = true;
-      navigator.geolocation.clearWatch(id); clearTimeout(tm);
-      best ? res(best) : rej(new Error('Location unavailable. Turn on GPS / Precise location.'));
-    };
-    id = navigator.geolocation.watchPosition(p => {
-      const c = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy };
-      if (!best || c.acc < best.acc) best = c;
-      say('Getting GPS fix... best accuracy ' + Math.round(best.acc) + ' m', 'info');
-      if (best.acc <= 30) fin();            // good enough, stop early
-    }, () => {
-      if (best) return fin();
-      done = true; navigator.geolocation.clearWatch(id); clearTimeout(tm);
-      rej(new Error('Location permission is required. Allow it in browser settings.'));
-    }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
-    tm = setTimeout(fin, 20000);           // use the best fix after 20 s
-  });
+  const one = opts => new Promise((res, rej) => navigator.geolocation.getCurrentPosition(
+    p => res({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }), rej, opts));
+  // fast: accept a recent/coarse fix (500 m radius does not need precise GPS); fallback: one GPS try
+  return one({ enableHighAccuracy: false, timeout: 6000, maximumAge: 120000 })
+    .catch(() => one({ enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }))
+    .catch(() => { throw new Error('Location unavailable. Turn on Location and allow it for this browser.'); });
 }
 
 $('btnMark').onclick = async () => {
