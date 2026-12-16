@@ -10,7 +10,7 @@
   input,button{width:100%;padding:14px;font-size:17px;border-radius:10px;border:1px solid #ccc;box-sizing:border-box;margin-top:10px}
   button{background:#2563eb;color:#fff;border:0;font-weight:600}
   button:disabled{background:#9ca3af}
-  video,canvas{width:100%;border-radius:10px;transform:scaleX(-1);background:#000}
+  video,canvas{width:60%;max-width:240px;aspect-ratio:3/4;object-fit:cover;display:block;margin:10px auto 0;border-radius:10px;transform:scaleX(-1);background:#000}
   .msg{margin-top:12px;padding:10px;border-radius:8px}
   .err{background:#fee2e2;color:#991b1b}.ok{background:#dcfce7;color:#166534}.info{background:#e0f2fe;color:#075985}
   .hide{display:none}
@@ -31,8 +31,8 @@
   </div>
 
   <div id="s3" class="hide">
-    <video id="vid" playsinline muted></video>
     <div id="hint" class="msg info">Starting camera...</div>
+    <video id="vid" playsinline muted></video>
   </div>
 
   <div id="out" class="msg hide"></div>
@@ -79,10 +79,25 @@ async function loadModels() {
 }
 
 function getLocation() {
-  return new Promise((res, rej) => navigator.geolocation.getCurrentPosition(
-    p => res({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }),
-    () => rej(new Error('Location permission is required.')),
-    { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }));
+  return new Promise((res, rej) => {
+    let best = null, done = false, id, tm;
+    const fin = () => {
+      if (done) return; done = true;
+      navigator.geolocation.clearWatch(id); clearTimeout(tm);
+      best ? res(best) : rej(new Error('Location unavailable. Turn on GPS / Precise location.'));
+    };
+    id = navigator.geolocation.watchPosition(p => {
+      const c = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy };
+      if (!best || c.acc < best.acc) best = c;
+      say('Getting GPS fix... best accuracy ' + Math.round(best.acc) + ' m', 'info');
+      if (best.acc <= 30) fin();            // good enough, stop early
+    }, () => {
+      if (best) return fin();
+      done = true; navigator.geolocation.clearWatch(id); clearTimeout(tm);
+      rej(new Error('Location permission is required. Allow it in browser settings.'));
+    }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+    tm = setTimeout(fin, 20000);           // use the best fix after 20 s
+  });
 }
 
 $('btnMark').onclick = async () => {
