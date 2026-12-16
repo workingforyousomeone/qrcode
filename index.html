@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mark Attendance</title>
+<style>
+  body{font-family:system-ui,sans-serif;margin:0;background:#f3f4f6;color:#111}
+  .card{max-width:420px;margin:24px auto;background:#fff;border-radius:14px;padding:20px;box-shadow:0 2px 10px #0002}
+  input,button{width:100%;padding:14px;font-size:17px;border-radius:10px;border:1px solid #ccc;box-sizing:border-box;margin-top:10px}
+  button{background:#2563eb;color:#fff;border:0;font-weight:600}
+  button:disabled{background:#9ca3af}
+  video,canvas{width:100%;border-radius:10px;transform:scaleX(-1);background:#000}
+  .msg{margin-top:12px;padding:10px;border-radius:8px}
+  .err{background:#fee2e2;color:#991b1b}.ok{background:#dcfce7;color:#166534}.info{background:#e0f2fe;color:#075985}
+  .hide{display:none}
+</style>
+</head>
+<body>
+<div class="card">
+  <h2>Mark Attendance</h2>
+
+  <div id="s1">
+    <input id="mobile" type="tel" inputmode="numeric" placeholder="Enter mobile number" maxlength="15">
+    <button id="btnLookup">Continue</button>
+  </div>
+
+  <div id="s2" class="hide">
+    <p><b id="nm"></b><br><span id="ss"></span></p>
+    <button id="btnMark">Mark Attendance</button>
+  </div>
+
+  <div id="s3" class="hide">
+    <video id="vid" playsinline muted></video>
+    <div id="hint" class="msg info">Starting camera...</div>
+  </div>
+
+  <div id="out" class="msg hide"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api/dist/face-api.js"></script>
+<script>
+const API = 'https://script.google.com/macros/s/AKfycbzxemR4Aqwhc4qBrTScYUILfVdvCJbV65JQkb7E1wjctG4bBxT57RH7h0iCOy3Gnvw/exec';   // ends with /exec
+const token = new URLSearchParams(location.search).get('t');
+const $ = id => document.getElementById(id);
+let mobile = '', stream = null, modelsReady = null;
+
+function show(id, on = true) { $(id).classList.toggle('hide', !on); }
+function say(text, cls) { const o = $('out'); o.className = 'msg ' + cls; o.textContent = text; }
+async function call(body) {
+  const r = await fetch(API, { method: 'POST', body: JSON.stringify(body) }); // text/plain: no CORS preflight
+  return r.json();
+}
+
+if (!token) { show('s1', false); say('Scan the live QR code shown at the venue.', 'err'); }
+
+$('btnLookup').onclick = async () => {
+  mobile = $('mobile').value.replace(/\D/g, '');
+  if (mobile.length < 10) return say('Enter a valid mobile number.', 'err');
+  $('btnLookup').disabled = true; say('Checking...', 'info');
+  try {
+    const r = await call({ action: 'lookup', token, mobile });
+    if (!r.ok) { $('btnLookup').disabled = false; return say(r.error, 'err'); }
+    show('s1', false); show('s2');
+    $('nm').textContent = r.name + (r.dept ? ' (' + r.dept + ')' : '');
+    if (!r.session) { $('ss').textContent = 'No session open now (9-1 and 3-5).'; $('btnMark').disabled = true; }
+    else if (r.marked) { $('ss').textContent = r.session + ': already marked'; $('btnMark').disabled = true; }
+    else $('ss').textContent = 'Session: ' + r.session;
+    show('out', false);
+    modelsReady = loadModels();          // preload while user reads
+  } catch (e) { $('btnLookup').disabled = false; say('Network error.', 'err'); }
+};
+
+async function loadModels() {
+  const M = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model/';
+  await faceapi.nets.tinyFaceDetector.loadFromUri(M);
+  await faceapi.nets.faceLandmark68TinyNet.loadFromUri(M);
+}
+
+function getLocation() {
+  return new Promise((res, rej) => navigator.geolocation.getCurrentPosition(
+    p => res({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }),
+    () => rej(new Error('Location permission is required.')),
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }));
+}
+
+$('btnMark').onclick = async () => {
+  show('out', false); $('btnMark').disabled = true;
+  try {
+    say('Getting location...', 'info'); show('out');
+    const loc = await getLocation();
+    show('s2', false); show('s3'); show('out', false);
+    const photo = await liveFace();
+    show('s3', false); say('Submitting...', 'info'); show('out');
+    const r = await call({ action: 'mark', token, mobile, ...loc, photo });
+    say(r.ok ? r.message : r.error, r.ok ? 'ok' : 'err');
+    if (!r.ok) { show('s2'); $('btnMark').disabled = false; }
+  } catch (e) {
+    stopCam(); show('s3', false); show('s2'); $('btnMark').disabled = false;
+    say(e.message || 'Failed. Try again.', 'err'); show('out');
+  }
+};
+
+function stopCam() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; }
+
+// Face must be present (objects rejected) and the person must blink (basic liveness)
+async function liveFace() {
+  const vid = $('vid'), hint = $('hint');
+  stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 640, height: 480 }, audio: false });
+  vid.srcObject = stream; await vid.play();
+  hint.textContent = 'Loading face detector...'; await modelsReady;
+
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const ear = p => (dist(p[1], p[5]) + dist(p[2], p[4])) / (2 * dist(p[0], p[3]));
+  const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.6 });
+  let wasOpen = false, closed = false, t0 = Date.now();
+
+  while (Date.now() - t0 < 25000) {
+    const faces = await faceapi.detectAllFaces(vid, opts).withFaceLandmarks(true);
+    if (faces.length !== 1) { hint.textContent = faces.length ? 'Only one face please' : 'Show your face to the camera'; wasOpen = closed = false; }
+    else {
+      const f = faces[0], box = f.detection.box;
+      if (box.width < vid.videoWidth * 0.25) hint.textContent = 'Move closer';
+      else {
+        const p = f.landmarks.positions;
+        const e = (ear(p.slice(36, 42)) + ear(p.slice(42, 48))) / 2;
+        hint.textContent = 'Look at the camera and BLINK once';
+        if (e > 0.26) { if (closed && wasOpen) { return capture(vid); } wasOpen = true; }
+        else if (e < 0.2 && wasOpen) closed = true;
+      }
+    }
+    await new Promise(r => setTimeout(r, 80));
+  }
+  throw new Error('Liveness check failed. Try again in good light.');
+}
+
+function capture(vid) {
+  const c = document.createElement('canvas'), w = 360;
+  c.width = w; c.height = Math.round(w * vid.videoHeight / vid.videoWidth);
+  c.getContext('2d').drawImage(vid, 0, 0, c.width, c.height);
+  stopCam();
+  return c.toDataURL('image/jpeg', 0.7);
+}
+</script>
+</body>
+</html>
