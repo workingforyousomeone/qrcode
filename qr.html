@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Attendance QR</title>
+<style>
+  body{font-family:system-ui,sans-serif;text-align:center;background:#111;color:#fff;margin:0;padding:24px}
+  #qr{display:inline-block;background:#fff;padding:16px;border-radius:12px;margin-top:16px}
+  #t{margin-top:12px;font-size:18px;color:#9ca3af}
+</style>
+</head>
+<body>
+<h1>Scan to Mark Attendance</h1>
+<div id="qr"></div>
+<div id="t">Loading...</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+const API = 'https://script.google.com/macros/s/AKfycbzxemR4Aqwhc4qBrTScYUILfVdvCJbV65JQkb7E1wjctG4bBxT57RH7h0iCOy3Gnvw/exec';   // same URL as in index.html
+const key = prompt('Admin key');
+const page = new URL('index.html', location.href).href;
+const qr = new QRCode(document.getElementById('qr'), { text: 'x', width: 280, height: 280 });
+
+async function refresh() {
+  try {
+    const r = await (await fetch(API, { method: 'POST', body: JSON.stringify({ action: 'token', key }) })).json();
+    if (!r.ok) { document.getElementById('t').textContent = r.error; return; }
+    qr.clear(); qr.makeCode(page + '?t=' + r.token);
+    document.getElementById('t').textContent = 'Code refreshes every ' + r.ttl + ' seconds';
+  } catch (e) { document.getElementById('t').textContent = 'Network error, retrying...'; }
+}
+refresh(); setInterval(refresh, 20000);
+</script>
+</body>
+</html>
