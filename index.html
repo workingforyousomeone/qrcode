@@ -112,26 +112,31 @@ async function liveFace() {
 
   const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
   const ear = p => (dist(p[1], p[5]) + dist(p[2], p[4])) / (2 * dist(p[0], p[3]));
-  const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.6 });
-  let wasOpen = false, closed = false, t0 = Date.now();
+  const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 256, scoreThreshold: 0.4 });
+  const samples = []; let base = 0, sawClosed = false, t0 = Date.now();
 
-  while (Date.now() - t0 < 25000) {
+  while (Date.now() - t0 < 30000) {
     const faces = await faceapi.detectAllFaces(vid, opts).withFaceLandmarks(true);
-    if (faces.length !== 1) { hint.textContent = faces.length ? 'Only one face please' : 'Show your face to the camera'; wasOpen = closed = false; }
-    else {
-      const f = faces[0], box = f.detection.box;
-      if (box.width < vid.videoWidth * 0.25) hint.textContent = 'Move closer';
-      else {
-        const p = f.landmarks.positions;
-        const e = (ear(p.slice(36, 42)) + ear(p.slice(42, 48))) / 2;
-        hint.textContent = 'Look at the camera and BLINK once';
-        if (e > 0.26) { if (closed && wasOpen) { return capture(vid); } wasOpen = true; }
-        else if (e < 0.2 && wasOpen) closed = true;
+    if (faces.length !== 1) {
+      hint.textContent = faces.length ? 'Only one face please' : 'Show your face to the camera (hold phone at eye level, face a light)';
+    } else if (faces[0].detection.box.width < vid.videoWidth * 0.2) {
+      hint.textContent = 'Move closer';
+    } else {
+      const p = faces[0].landmarks.positions;
+      const e = (ear(p.slice(36, 42)) + ear(p.slice(42, 48))) / 2;
+      if (!base) {                                   // learn this person's open-eye value
+        samples.push(e);
+        hint.textContent = 'Look at the camera, eyes open...';
+        if (samples.length >= 4) { samples.sort((x, y) => x - y); base = samples[Math.floor(samples.length / 2)]; }
+      } else {
+        hint.textContent = 'Now BLINK once (slowly is fine)';
+        if (e < base * 0.75) sawClosed = true;       // eyes closed (relative drop)
+        else if (sawClosed && e > base * 0.88) return capture(vid);   // eyes reopened
       }
     }
-    await new Promise(r => setTimeout(r, 80));
+    await new Promise(r => setTimeout(r, 30));
   }
-  throw new Error('Liveness check failed. Try again in good light.');
+  throw new Error('Liveness check failed. Face a light, hold phone at eye level, blink slowly.');
 }
 
 function capture(vid) {
