@@ -98,14 +98,65 @@ async function loadModels() {
   await faceapi.nets.tinyFaceDetector.loadFromUri(M);
 }
 
+
 function getLocation() {
-  const one = opts => new Promise((res, rej) => navigator.geolocation.getCurrentPosition(
-    p => res({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }), rej, opts));
-  // fast: accept a recent/coarse fix (500 m radius does not need precise GPS); fallback: one GPS try
-  return one({ enableHighAccuracy: false, timeout: 6000, maximumAge: 120000 })
-    .catch(() => one({ enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }))
-    .catch(() => { throw new Error('Location unavailable. Turn on Location and allow it for this browser.'); });
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) {
+      reject(new Error('GPS is not supported by this browser.'));
+      return;
+    }
+
+    let best = null;
+    let watchId;
+    let finished = false;
+
+    const finish = (error) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      navigator.geolocation.clearWatch(watchId);
+
+      if (best && best.acc <= 50) {
+        resolve(best);
+      } else {
+        reject(new Error(
+          'GPS accuracy is ' +
+          (best ? Math.round(best.acc) : 'unavailable') +
+          ' m. Need 50 m or better. Turn on precise location, move outdoors and retry.'
+        ));
+      }
+    };
+
+    watchId = navigator.geolocation.watchPosition(
+      p => {
+        const current = {
+          lat: p.coords.latitude,
+          lng: p.coords.longitude,
+          acc: p.coords.accuracy
+        };
+
+        if (!best || current.acc < best.acc) {
+          best = current;
+        }
+
+        if (current.acc <= 50) finish();
+      },
+      e => {
+        if (e.code === 1) {
+          finish(new Error('Allow location permission in browser settings.'));
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        maximumAge: 0,
+        timeout: 30000
+      }
+    );
+
+    const timer = setTimeout(() => finish(), 30000);
+  });
 }
+
 
 $('btnMark').onclick = async () => {
   show('out', false); $('btnMark').disabled = true;
