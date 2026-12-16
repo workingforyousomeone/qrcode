@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mark Attendance 2</title>
+<title>Mark Attendance</title>
 <style>
   body{font-family:system-ui,sans-serif;margin:0;background:#f3f4f6;color:#111}
   .card{max-width:420px;margin:24px auto;background:#fff;border-radius:14px;padding:20px;box-shadow:0 2px 10px #0002}
@@ -18,7 +18,7 @@
 </head>
 <body>
 <div class="card">
-  <h2>Mark Attendance <small style="font-size:12px;color:#6b7280">v3</small></h2>
+  <h2>Mark Attendance <small style="font-size:12px;color:#6b7280">v4</small></h2>
 
   <div id="s1">
     <input id="mobile" type="tel" inputmode="numeric" placeholder="Enter mobile number" maxlength="15">
@@ -46,7 +46,7 @@ const API = 'https://script.google.com/macros/s/AKfycbzxemR4Aqwhc4qBrTScYUILfVdv
 const token = new URLSearchParams(location.search).get('t');
 const $ = id => document.getElementById(id);
 let mobile = '', ticket = '', stream = null, modelsReady = null, loc = null, watchId = null;
-const VENUE = { lat: 18.298785, lng: 83.883407, r: 500 };   // must match Code.gs (server enforces it)
+const VENUE = { lat: 18.288288, lng: 83.876260, r: 1500 };   // must match Code.gs (server enforces it)
 function hav(a, b, c, d) {
   const R = 6371000, rad = x => x * Math.PI / 180;
   const q = Math.sin(rad(c - a) / 2) ** 2 + Math.cos(rad(a)) * Math.cos(rad(c)) * Math.sin(rad(d - b) / 2) ** 2;
