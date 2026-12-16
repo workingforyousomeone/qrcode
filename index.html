@@ -43,7 +43,7 @@
 const API = 'https://script.google.com/macros/s/AKfycbzxemR4Aqwhc4qBrTScYUILfVdvCJbV65JQkb7E1wjctG4bBxT57RH7h0iCOy3Gnvw/exec';   // ends with /exec
 const token = new URLSearchParams(location.search).get('t');
 const $ = id => document.getElementById(id);
-let mobile = '', stream = null, modelsReady = null;
+let mobile = '', ticket = '', stream = null, modelsReady = null;
 
 function show(id, on = true) { $(id).classList.toggle('hide', !on); }
 function say(text, cls) { const o = $('out'); o.className = 'msg ' + cls; o.textContent = text; }
@@ -61,6 +61,7 @@ $('btnLookup').onclick = async () => {
   try {
     const r = await call({ action: 'lookup', token, mobile });
     if (!r.ok) { $('btnLookup').disabled = false; return say(r.error, 'err'); }
+    ticket = r.ticket;
     show('s1', false); show('s2');
     $('nm').textContent = r.name + (r.dept ? ' (' + r.dept + ')' : '');
     if (!r.session) { $('ss').textContent = 'No session open now (9-1 and 3-5).'; $('btnMark').disabled = true; }
@@ -92,7 +93,7 @@ $('btnMark').onclick = async () => {
     show('s2', false); show('s3'); show('out', false);
     const photo = await liveFace();
     show('s3', false); say('Submitting...', 'info'); show('out');
-    const r = await call({ action: 'mark', token, mobile, ...loc, photo });
+    const r = await call({ action: 'mark', ticket, mobile, ...loc, photo });
     say(r.ok ? r.message : r.error, r.ok ? 'ok' : 'err');
     if (!r.ok) { show('s2'); $('btnMark').disabled = false; }
   } catch (e) {
