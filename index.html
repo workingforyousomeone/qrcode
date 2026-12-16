@@ -18,7 +18,7 @@
 </head>
 <body>
 <div class="card">
-  <h2>Mark Attendance <small style="font-size:12px;color:#6b7280">v2</small></h2>
+  <h2>Mark Attendance <small style="font-size:12px;color:#6b7280">v3</small></h2>
 
   <div id="s1">
     <input id="mobile" type="tel" inputmode="numeric" placeholder="Enter mobile number" maxlength="15">
@@ -32,7 +32,9 @@
 
   <div id="s3" class="hide">
     <div id="hint" class="msg info">Starting camera...</div>
+    <div id="gps" class="msg info" style="font-size:13px;line-height:1.5"></div>
     <video id="vid" playsinline muted></video>
+    <button id="btnManual" class="hide">Capture photo</button>
   </div>
 
   <div id="out" class="msg hide"></div>
@@ -43,7 +45,26 @@
 const API = 'https://script.google.com/macros/s/AKfycbzxemR4Aqwhc4qBrTScYUILfVdvCJbV65JQkb7E1wjctG4bBxT57RH7h0iCOy3Gnvw/exec';   // ends with /exec
 const token = new URLSearchParams(location.search).get('t');
 const $ = id => document.getElementById(id);
-let mobile = '', ticket = '', stream = null, modelsReady = null;
+let mobile = '', ticket = '', stream = null, modelsReady = null, loc = null, watchId = null;
+const VENUE = { lat: 18.298785, lng: 83.883407, r: 500 };   // must match Code.gs (server enforces it)
+function hav(a, b, c, d) {
+  const R = 6371000, rad = x => x * Math.PI / 180;
+  const q = Math.sin(rad(c - a) / 2) ** 2 + Math.cos(rad(a)) * Math.cos(rad(c)) * Math.sin(rad(d - b) / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(q));
+}
+function showGps() {
+  const d = Math.round(hav(loc.lat, loc.lng, VENUE.lat, VENUE.lng)), inside = d <= VENUE.r;
+  $('gps').className = 'msg ' + (inside ? 'ok' : 'err');
+  $('gps').innerHTML = '<b>Your GPS:</b> ' + loc.lat.toFixed(6) + ', ' + loc.lng.toFixed(6) + ' (accuracy ' + Math.round(loc.acc) + ' m)<br>' +
+    '<b>Venue (locked):</b> ' + VENUE.lat + ', ' + VENUE.lng + ' &middot; range ' + VENUE.r + ' m<br>' +
+    '<b>Distance:</b> ' + d + ' m &mdash; ' + (inside ? 'INSIDE range' : 'OUTSIDE range');
+}
+function startWatch() {   // keeps refining the position while the camera is open
+  watchId = navigator.geolocation.watchPosition(p => {
+    loc = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }; showGps();
+  }, () => {}, { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 });
+}
+function stopWatch() { if (watchId !== null) navigator.geolocation.clearWatch(watchId); watchId = null; }
 
 function show(id, on = true) { $(id).classList.toggle('hide', !on); }
 function say(text, cls) { const o = $('out'); o.className = 'msg ' + cls; o.textContent = text; }
@@ -75,7 +96,6 @@ $('btnLookup').onclick = async () => {
 async function loadModels() {
   const M = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model/';
   await faceapi.nets.tinyFaceDetector.loadFromUri(M);
-  await faceapi.nets.faceLandmark68TinyNet.loadFromUri(M);
 }
 
 function getLocation() {
@@ -91,55 +111,60 @@ $('btnMark').onclick = async () => {
   show('out', false); $('btnMark').disabled = true;
   try {
     say('Getting location...', 'info'); show('out');
-    const loc = await getLocation();
+    loc = await getLocation();
     show('s2', false); show('s3'); show('out', false);
-    const photo = await liveFace();
+    showGps(); startWatch();
+    const face = await liveFace();
+    stopWatch();
     show('s3', false); say('Submitting...', 'info'); show('out');
-    const r = await call({ action: 'mark', ticket, mobile, ...loc, photo });
+    const r = await call({ action: 'mark', ticket, mobile, lat: loc.lat, lng: loc.lng, acc: loc.acc, faceMode: face.mode, photo: face.photo });
     say(r.ok ? r.message : r.error, r.ok ? 'ok' : 'err');
     if (!r.ok) { show('s2'); $('btnMark').disabled = false; }
   } catch (e) {
-    stopCam(); show('s3', false); show('s2'); $('btnMark').disabled = false;
+    stopWatch(); stopCam(); show('s3', false); show('s2'); $('btnMark').disabled = false;
     say(e.message || 'Failed. Try again.', 'err'); show('out');
   }
 };
 
 function stopCam() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; }
 
-// Face must be present (objects rejected) and the person must blink (basic liveness)
+// Face step: auto-captures when exactly one face is held steady for ~1.2 s.
+// If the detector cannot load or find the face, a "Capture photo" button appears (logged as manual).
 async function liveFace() {
-  const vid = $('vid'), hint = $('hint');
+  const vid = $('vid'), hint = $('hint'), man = $('btnManual');
+  man.classList.add('hide');
   stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 640, height: 480 }, audio: false });
   vid.srcObject = stream; await vid.play();
-  hint.textContent = 'Loading face detector...'; await modelsReady;
+  hint.textContent = 'Loading face detector...';
+  let ok = true;
+  try { await Promise.race([modelsReady, new Promise((_, rej) => setTimeout(rej, 12000))]); } catch (e) { ok = false; }
 
-  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-  const ear = p => (dist(p[1], p[5]) + dist(p[2], p[4])) / (2 * dist(p[0], p[3]));
-  const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 256, scoreThreshold: 0.4 });
-  const samples = []; let base = 0, sawClosed = false, t0 = Date.now();
+  return new Promise(resolve => {
+    let done = false;
+    const finish = mode => { if (done) return; done = true; man.classList.add('hide'); resolve({ photo: capture(vid), mode }); };
+    man.onclick = () => finish('manual');
+    if (!ok) { hint.textContent = 'Face detector unavailable. Look at the camera, then tap Capture photo.'; man.classList.remove('hide'); return; }
 
-  while (Date.now() - t0 < 30000) {
-    const faces = await faceapi.detectAllFaces(vid, opts).withFaceLandmarks(true);
-    if (faces.length !== 1) {
-      hint.textContent = faces.length ? 'Only one face please' : 'Show your face to the camera (hold phone at eye level, face a light)';
-    } else if (faces[0].detection.box.width < vid.videoWidth * 0.2) {
-      hint.textContent = 'Move closer';
-    } else {
-      const p = faces[0].landmarks.positions;
-      const e = (ear(p.slice(36, 42)) + ear(p.slice(42, 48))) / 2;
-      if (!base) {                                   // learn this person's open-eye value
-        samples.push(e);
-        hint.textContent = 'Look at the camera, eyes open...';
-        if (samples.length >= 4) { samples.sort((x, y) => x - y); base = samples[Math.floor(samples.length / 2)]; }
-      } else {
-        hint.textContent = 'Now BLINK once (slowly is fine)';
-        if (e < base * 0.75) sawClosed = true;       // eyes closed (relative drop)
-        else if (sawClosed && e > base * 0.88) return capture(vid);   // eyes reopened
-      }
-    }
-    await new Promise(r => setTimeout(r, 30));
-  }
-  throw new Error('Liveness check failed. Face a light, hold phone at eye level, blink slowly.');
+    const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.3 });
+    const t0 = Date.now(); let since = 0;
+    (async () => {
+      try {
+        while (!done) {
+          if (Date.now() - t0 > 12000) man.classList.remove('hide');
+          const faces = await faceapi.detectAllFaces(vid, opts);
+          if (done) return;
+          if (faces.length !== 1) { since = 0; hint.textContent = faces.length ? 'Only one face please' : 'Show your face to the camera'; }
+          else if (faces[0].box.width < vid.videoWidth * 0.2) { since = 0; hint.textContent = 'Move closer'; }
+          else {
+            if (!since) since = Date.now();
+            hint.textContent = 'Face found, hold still...';
+            if (Date.now() - since >= 1200) return finish('auto');
+          }
+          await new Promise(r => setTimeout(r, 60));
+        }
+      } catch (e) { hint.textContent = 'Face detection error. Tap Capture photo.'; man.classList.remove('hide'); }
+    })();
+  });
 }
 
 function capture(vid) {
